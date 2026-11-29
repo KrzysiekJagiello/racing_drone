@@ -47,10 +47,10 @@ RUN git clone https://github.com/ArduPilot/ardupilot_gazebo.git \
     && cmake .. -DCMAKE_BUILD_TYPE=Release \
     && make -j$(nproc)
 
-# 4. ArduPilot (wymuszenie wersji Copter-4.5)
+# 4. ArduPilot, przypięty do Copter-4.5.7-3-gb72075518f (pod tę wersję jest patches/ardupilot/)
 RUN git clone https://github.com/ArduPilot/ardupilot.git \
     && cd ardupilot \
-    && git checkout Copter-4.5 \
+    && git checkout b72075518ff1409438a817a1dd9eea4828d28642 \
     && git submodule update --init --recursive
 
 RUN cd ardupilot \
