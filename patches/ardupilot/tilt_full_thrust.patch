@@ -1,0 +1,96 @@
+--- a/libraries/AC_AttitudeControl/AC_PosControl.cpp
++++ b/libraries/AC_AttitudeControl/AC_PosControl.cpp
+@@ -6,6 +6,19 @@
+ #include <AP_Vehicle/AP_Vehicle_Type.h>
+ #include <AP_Scheduler/AP_Scheduler.h>
+ 
++/*
++  Thesis patch: tilt from the full thrust vector (a_xy, g + a_z) instead of (a_xy, g).
++  The z controller sets the thrust so that its vertical part gives g + a_z; with the tilt taken from g alone
++  the delivered horizontal acceleration is a_xy * (g + a_z) / g (measured in SITL), with this tilt it is a_xy.
++  Changes the lean angle limit in update_xy_controller() (and so the integrator anti-windup), the thrust vector
++  used by Guided, Auto, RTL, Circle, Brake and Loiter, and the roll / pitch targets read by PosHold, ZigZag,
++  Loiter angle prediction and weathervaning. No change when a_z = 0. Build with
++  -DAP_POSCON_TILT_FROM_FULL_THRUST=0 for stock behaviour.
++*/
++#ifndef AP_POSCON_TILT_FROM_FULL_THRUST
++#define AP_POSCON_TILT_FROM_FULL_THRUST 1
++#endif
++
+ extern const AP_HAL::HAL& hal;
+ 
+ #if APM_BUILD_TYPE(APM_BUILD_ArduPlane)
+@@ -668,7 +681,13 @@
+ 
+     // limit acceleration using maximum lean angles
+     float angle_max = MIN(_attitude_control.get_althold_lean_angle_max_cd(), get_lean_angle_max_cd());
++#if AP_POSCON_TILT_FROM_FULL_THRUST
++    // lean angle limit for the thrust that is actually available vertically (a_z from the previous z update)
++    const float thrust_up = get_thrust_up_cmss();
++    float accel_max = thrust_up * tanf(radians(angle_max * 0.01f));
++#else
+     float accel_max = angle_to_accel(angle_max * 0.01) * 100;
++#endif
+     // Define the limit vector before we constrain _accel_target 
+     _limit_vector.xy() = _accel_target.xy();
+     if (!limit_accel_xy(_vel_desired.xy(), _accel_target.xy(), accel_max)) {
+@@ -684,7 +703,13 @@
+     }
+ 
+     // update angle targets that will be passed to stabilize controller
++#if AP_POSCON_TILT_FROM_FULL_THRUST
++    // accel_to_lean_angles() assumes g vertically: scale so the angles match the thrust vector
++    const float tilt_scale = GRAVITY_MSS * 100.0f / thrust_up;
++    accel_to_lean_angles(_accel_target.x * tilt_scale, _accel_target.y * tilt_scale, _roll_target, _pitch_target);
++#else
+     accel_to_lean_angles(_accel_target.x, _accel_target.y, _roll_target, _pitch_target);
++#endif
+     calculate_yaw_and_rate_yaw();
+ }
+ 
+@@ -1073,11 +1098,32 @@
+ // returns the NED target acceleration vector for attitude control
+ Vector3f AC_PosControl::get_thrust_vector() const
+ {
+-    Vector3f accel_target = get_accel_target_cmss();
++    Vector3f accel_target = get_accel_target_cmss();    // NEU, cm/s/s
++#if AP_POSCON_TILT_FROM_FULL_THRUST
++    const float thrust_up = get_thrust_up_cmss();
++    // safety clip: update_xy_controller() limited a_xy with the previous a_z, keep the lean within the limit now
++    const float angle_max_cd = MIN(_attitude_control.get_althold_lean_angle_max_cd(), get_lean_angle_max_cd());
++    const float xy_max = thrust_up * tanf(radians(angle_max_cd * 0.01f));
++    const float xy = accel_target.xy().length();
++    if (xy > xy_max && is_positive(xy)) {
++        accel_target.xy() *= xy_max / xy;
++    }
++    accel_target.z = -thrust_up;
++#else
+     accel_target.z = -GRAVITY_MSS * 100.0f;
++#endif
+     return accel_target;
+ }
+ 
++#if AP_POSCON_TILT_FROM_FULL_THRUST
++// vertical part of the thrust, g + a_z, with a_z kept in [-0.5 g, g] (no tilt blow-up near free fall)
++float AC_PosControl::get_thrust_up_cmss() const
++{
++    const float g = GRAVITY_MSS * 100.0f;
++    return g + constrain_float(_accel_target.z, -0.5f * g, g);
++}
++#endif
++
+ /// get_stopping_point_xy_cm - calculates stopping point in NEU cm based on current position, velocity, vehicle acceleration
+ ///    function does not change the z axis
+ void AC_PosControl::get_stopping_point_xy_cm(Vector2p &stopping_point) const
+--- a/libraries/AC_AttitudeControl/AC_PosControl.h
++++ b/libraries/AC_AttitudeControl/AC_PosControl.h
+@@ -339,6 +339,9 @@
+     /// get desired roll and pitch to be passed to the attitude controller
+     Vector3f get_thrust_vector() const;
+ 
++    /// get_thrust_up_cmss - vertical part of the thrust, g + a_z in cm/s/s (thesis patch)
++    float get_thrust_up_cmss() const;
++
+     /// get_bearing_to_target_cd - get bearing to target position in centi-degrees
+     int32_t get_bearing_to_target_cd() const;
+ 
