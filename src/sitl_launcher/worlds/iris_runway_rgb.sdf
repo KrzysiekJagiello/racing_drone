@@ -116,9 +116,9 @@
     </include>
 
     <include>
-      <uri>model://vio_scene</uri>
+      <uri>model://grass_field</uri>
     </include>
-    
+
     <include>
       <uri>model://race_track</uri>
     </include>
