@@ -6,6 +6,7 @@
 # Keys: Ctrl-b n / p = next / previous window, Ctrl-b d = detach. Mouse scrolling is on.
 #   ./tmux_vio.sh correct  also run the ArUco drift correction (relay -> /vio/pose_raw -> aruco_correction -> MAVROS)
 # Recorder reference: Gazebo truth /ground_truth/odom. GT=/mavros/local_position/odom uses the EKF instead.
+# Another track: WORLD=iris_a2rl_rgb.sdf TAGS=a2rl_tags_start_frame.csv ./tmux_vio.sh correct
 
 set -u
 WS="${WS:-$HOME/ros2_ws}"
@@ -13,6 +14,9 @@ S=vio
 GT="${GT:-/ground_truth/odom}"
 CORRECT=0; [ "${1:-}" = "correct" ] && CORRECT=1
 TAGS="${TAGS:-tags_start_frame.csv}"
+WORLD="${WORLD:-}"                       # world file in sitl_launcher/worlds, empty = the launch default
+ARUCO_ARGS="${ARUCO_ARGS:-}"             # extra correction parameters, e.g. "-p filter_min_px:=38.0 -p tau:=1.5"
+OV_ARGS="${OV_ARGS:-}"                   # extra OpenVINS launch arguments, e.g. "verbosity:=DEBUG"
 SRC="source /opt/ros/humble/setup.bash; source $WS/install/setup.bash"
 
 if [ "${1:-}" = "stop" ]; then
@@ -41,14 +45,14 @@ tmux set-option   -t "$S" mouse on
 tmux set-option   -t "$S" history-limit 50000
 
 # sim: Gazebo, SITL, MAVROS, bridge
-tmux send-keys -t "$S:sim" "$SRC; ./start.sh" C-m
+tmux send-keys -t "$S:sim" "$SRC; ./start.sh${WORLD:+ world:=$WORLD}" C-m
 
 # vio: OpenVINS (left), MAVROS relay (right)
 tmux new-window -t "$S:" -n vio -c "$WS"
 tmux send-keys  -t "$S:vio.0" "export LOGDIR=$LOGDIR; $SRC; echo 'waiting for sim...'; $W_IMU; $W_FCU; sleep 3; \
 ros2 launch ov_msckf subscribe.launch.py \
 config_path:=\$(ros2 pkg prefix vio_launcher)/share/vio_launcher/config/openvins/iris_rgb/estimator_config.yaml \
-max_cameras:=1 use_stereo:=false rviz_enable:=false 2>&1 | tee \"\$LOGDIR/openvins_\$(date +%Y%m%d_%H%M%S).log\"" C-m
+max_cameras:=1 use_stereo:=false rviz_enable:=false $OV_ARGS 2>&1 | tee \"\$LOGDIR/openvins_\$(date +%Y%m%d_%H%M%S).log\"" C-m
 tmux split-window -h -t "$S:vio" -c "$WS"
 REMAP=""; [ "$CORRECT" = 1 ] && REMAP=" -r /mavros/vision_pose/pose:=/vio/pose_raw"      # relay feeds the correction node instead of MAVROS
 tmux send-keys  -t "$S:vio.1" "$SRC; echo 'waiting for sim...'; $W_IMU; $W_FCU; \
@@ -57,7 +61,7 @@ if [ "$CORRECT" = 1 ]; then      # corrected pose goes to MAVROS (bottom right o
   tmux split-window -v -t "$S:vio.1" -c "$WS"
   tmux send-keys  -t "$S:vio.2" "$SRC; echo 'waiting for sim...'; $W_IMU; $W_FCU; \
 ros2 run vio_launcher aruco_correction.py --ros-args -p use_sim_time:=true -p tags_csv:=$TAGS \
--p vio_topic:=/vio/pose_raw -p out_topic:=/mavros/vision_pose/pose" C-m
+-p vio_topic:=/vio/pose_raw -p out_topic:=/mavros/vision_pose/pose $ARUCO_ARGS" C-m
 fi
 
 # rec: recorder (Ctrl-C to stop; the flight scripts stop it after landing)
