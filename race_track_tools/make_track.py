@@ -6,6 +6,9 @@ waypoints_world.csv (gate centres, Gazebo ENU) and waypoints_start_frame.csv (sa
 drone's start frame, the EKF frame after the switch to VIO), tags_world.csv, tags_start_frame.csv
 and tags_png/ (printable tags). --spawn must match the iris spawn pose.
 Gates face the travel direction (clockwise by default); heights are gate centres and cycle.
+--gates-csv takes the gates from a file instead (columns x, y, z, yaw_deg, optional pole = center | sides;
+yaw_deg = travel direction, world frame). "sides" puts two posts beside the frame instead of one under it, so
+another gate can sit directly beneath (a split-S pair).
 
 Tags (DICT_4X4_100) are geometry (white panel + black cells) on each frame corner, approach face.
 The frame bar is widened to fit them (--bar); the opening stays --opening. Corner 0 = top-left, 1 = top-right, 2 = bottom-right, 3 = bottom-left, as seen by
@@ -15,6 +18,7 @@ Example:
   python3 make_track.py --radius 6 --center 5 5 --heights 1.5 2.5 3.5 2.5
   python3 make_track.py --tag-corners 0 1       # top corners only
   python3 make_track.py --model-dir             # write the model straight into the sim package
+  python3 make_track.py --gates-csv a2rl/gates.csv --opening 1.5 --name a2rl_track --out a2rl/out
 """
 import argparse
 import csv
@@ -34,6 +38,8 @@ def main():
     ap.add_argument("--opening", type=float, default=1.8, help="inner width and height of a gate [m]")
     ap.add_argument("--bar", type=float, default=None,
                     help="frame bar width [m] (default 0.12, or wide enough to carry the tags if there are any)")
+    ap.add_argument("--gates-csv", default=None, metavar="CSV",
+                    help="gates from a file (x, y, z, yaw_deg[, pole]) instead of the circle")
     ap.add_argument("--first-angle", type=float, default=202.5, help="world angle of gate 0 around the centre [deg]")
     ap.add_argument("--ccw", action="store_true", help="counter-clockwise (default clockwise)")
     ap.add_argument("--spawn", type=float, nargs=3, default=[0.0, 0.0, 90.0], metavar=("X", "Y", "YAW_DEG"),
@@ -44,8 +50,9 @@ def main():
     ap.add_argument("--tag-gates", type=int, nargs="+", default=None, help="gates that get tags (default all)")
     ap.add_argument("--tag-size", type=float, default=0.30, help="side of the black marker [m], white margin is 1/6 of it")
     ap.add_argument("--tag-gap", type=float, default=0.02, help="gap between frame and tag panel, only if the bar is narrower than the panel [m]")
+    ap.add_argument("--name", default="race_track", help="Gazebo model name and directory")
     ap.add_argument("--model-dir", nargs="?", const=SIM_MODELS, default=None, metavar="DIR",
-                    help=f"write the model into DIR/race_track/ (overwrites) instead of --out; without DIR: {SIM_MODELS}")
+                    help=f"write the model into DIR/<name>/ (overwrites) instead of --out; without DIR: {SIM_MODELS}")
     ap.add_argument("--out", default="track_out")
     a = ap.parse_args()
 
@@ -56,17 +63,29 @@ def main():
     cx, cy = a.center
     sx, sy, syaw = a.spawn
 
-    gates = []
-    for k in range(n):
-        th = math.radians(a.first_angle) + sgn * k * 2 * math.pi / n
-        x, y = cx + a.radius * math.cos(th), cy + a.radius * math.sin(th)
-        z = a.heights[k % len(a.heights)]
-        yaw = th + sgn * math.pi / 2                  # travel direction = gate normal
+    if a.gates_csv:
+        with open(a.gates_csv) as f:
+            src = [(float(r["x"]), float(r["y"]), float(r["z"]), math.radians(float(r["yaw_deg"])),
+                    (r.get("pole") or "center").strip()) for r in csv.DictReader(f)]
+        if not src:
+            raise SystemExit(f"no gates in {a.gates_csv}")
+        n = len(src)
+    else:
+        src = []
+        for k in range(n):
+            th = math.radians(a.first_angle) + sgn * k * 2 * math.pi / n
+            src.append((cx + a.radius * math.cos(th), cy + a.radius * math.sin(th), a.heights[k % len(a.heights)],
+                        th + sgn * math.pi / 2, "center"))     # travel direction = gate normal
+    gates, poles = [], []
+    for k, (x, y, z, yaw, pole_mode) in enumerate(src):
+        if pole_mode not in ("center", "sides"):
+            raise SystemExit(f"gate {k}: pole must be center or sides, got {pole_mode}")
+        poles.append(pole_mode)
         zb = z - W / 2 - t                            # underside of the bottom bar
         if zb <= 0.05:
             raise SystemExit(f"gate {k}: height {z} m puts the frame on the ground, use >= {W / 2 + t + 0.1:.2f} m")
         gates.append((x, y, z, yaw, zb))
-        if not (-4 <= x <= 14 and -4 <= y <= 14):
+        if not a.gates_csv and not (-4 <= x <= 14 and -4 <= y <= 14):
             print(f"warning: gate {k} at ({x:.1f}, {y:.1f}) is outside x,y in [-4, 14], where the vio_scene props are kept clear")
 
     def mat(c):
@@ -137,21 +156,26 @@ def main():
             visual("bottom", f"0 0 {-(W / 2 + t / 2):.4f} 0 0 0", f"{d} {W + 2 * t:.4f} {t}", col),
             visual("left",   f"0 {W / 2 + t / 2:.4f} 0 0 0 0", f"{d} {t} {W}", col),
             visual("right",  f"0 {-(W / 2 + t / 2):.4f} 0 0 0 0", f"{d} {t} {W}", col),
-            visual("pole",   f"0 0 {zb / 2 - z:.4f} 0 0 0", f"0.06 0.06 {zb:.4f}", pole),
         ]
+        if poles[i] == "sides":                       # two posts beside the frame, the space below stays free
+            off = W / 2 + t + 0.06
+            v += [visual(f"post{k}", f"0 {k * off:.4f} {-z / 2:.4f} 0 0 0", f"0.06 0.06 {z:.4f}", pole) for k in (1, -1)]
+        else:
+            v.append(visual("pole", f"0 0 {zb / 2 - z:.4f} 0 0 0", f"0.06 0.06 {zb:.4f}", pole))
         for (tid, g, cidx, cy, cz) in tags:
             if g == i:
                 v += tag_visuals(i, cy, cz, tid)
         links.append(f'    <link name="gate_{i}">\n      <pose>{x:.4f} {y:.4f} {z:.4f} 0 0 {yaw:.6f}</pose>\n'
                      + "\n".join(v) + "\n    </link>")
 
-    sdf = ('<?xml version="1.0"?>\n<sdf version="1.9">\n  <model name="race_track">\n    <static>true</static>\n'
+    sdf = (f'<?xml version="1.0"?>\n<sdf version="1.9">\n  <model name="{a.name}">\n    <static>true</static>\n'
            + "\n".join(links) + "\n  </model>\n</sdf>\n")
-    cfg = ('<?xml version="1.0"?>\n<model>\n  <name>race_track</name>\n  <version>1.0</version>\n'
+    what = f"{n} gates from {os.path.basename(a.gates_csv)}" if a.gates_csv else f"Circle of {n} gates at different heights"
+    cfg = (f'<?xml version="1.0"?>\n<model>\n  <name>{a.name}</name>\n  <version>1.0</version>\n'
            '  <sdf version="1.9">model.sdf</sdf>\n'
-           f'  <description>Circle of {n} gates at different heights (visual only).</description>\n</model>\n')
+           f'  <description>{what} (visual only).</description>\n</model>\n')
 
-    mdir = os.path.join(a.model_dir or a.out, "race_track")
+    mdir = os.path.join(a.model_dir or a.out, a.name)
     os.makedirs(mdir, exist_ok=True)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(mdir, "model.sdf"), "w") as f:
@@ -163,13 +187,13 @@ def main():
     with open(os.path.join(a.out, "waypoints_world.csv"), "w", newline="") as fw, \
             open(os.path.join(a.out, "waypoints_start_frame.csv"), "w", newline="") as fs:
         ww, ws = csv.writer(fw), csv.writer(fs)
-        ww.writerow(["gate", "x", "y", "z", "yaw_deg", "opening", "bar"])
-        ws.writerow(["gate", "x", "y", "z", "yaw_deg", "opening", "bar"])
+        ww.writerow(["gate", "x", "y", "z", "yaw_deg", "opening", "bar", "pole"])
+        ws.writerow(["gate", "x", "y", "z", "yaw_deg", "opening", "bar", "pole"])
         for i, (x, y, z, yaw, _) in enumerate(gates):
-            ww.writerow([i, f"{x:.3f}", f"{y:.3f}", f"{z:.3f}", f"{math.degrees(yaw) % 360:.1f}", f"{W:.3f}", f"{t:.3f}"])
+            ww.writerow([i, f"{x:.3f}", f"{y:.3f}", f"{z:.3f}", f"{math.degrees(yaw) % 360:.1f}", f"{W:.3f}", f"{t:.3f}", poles[i]])
             dx, dy = x - sx, y - sy
             ws.writerow([i, f"{c * dx - s * dy:.3f}", f"{s * dx + c * dy:.3f}", f"{z:.3f}",
-                         f"{(math.degrees(yaw) - syaw) % 360:.1f}", f"{W:.3f}", f"{t:.3f}"])
+                         f"{(math.degrees(yaw) - syaw) % 360:.1f}", f"{W:.3f}", f"{t:.3f}", poles[i]])
 
     if tags:
         def to_world(g, ly, lz):
@@ -209,8 +233,9 @@ def main():
         import matplotlib.pyplot as plt
         fig, ax = plt.subplots(1, 2, figsize=(12, 5.2), gridspec_kw={"width_ratios": [1.3, 1]})
         th = [i * 2 * math.pi / 200 for i in range(201)]
-        ax[0].plot([cx + a.radius * math.cos(u) for u in th], [cy + a.radius * math.sin(u) for u in th],
-                   color="0.8", lw=1)
+        if not a.gates_csv:
+            ax[0].plot([cx + a.radius * math.cos(u) for u in th], [cy + a.radius * math.sin(u) for u in th],
+                       color="0.8", lw=1)
         for i, (x, y, z, yaw, _) in enumerate(gates):
             nx, ny = -math.sin(yaw), math.cos(yaw)       # along the gate plane
             ax[0].plot([x - nx * W / 2, x + nx * W / 2], [y - ny * W / 2, y + ny * W / 2],

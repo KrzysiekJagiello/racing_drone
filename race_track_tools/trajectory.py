@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True      # no __pycache__/ next to the scripts (set b
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GATE_DEPTH = 0.12             # gate depth along travel (as in make_track.py)
-POLE_HALF = 0.03              # 0.06 m square pole under each gate (as in make_track.py)
+POLE_HALF = 0.03              # 0.06 m square pole under each gate, or posts beside it (as in make_track.py)
 
 
 def load_gates(path, opening, bar):
@@ -38,6 +38,7 @@ def load_gates(path, opening, bar):
                 n=np.array([math.cos(yaw), math.sin(yaw), 0.0]),
                 W=float(r["opening"]) if r.get("opening") else opening,
                 t=float(r["bar"]) if r.get("bar") else bar,
+                pole=(r.get("pole") or "center").strip(),
             ))
     if len(gates) < 1:
         raise SystemExit(f"no gates in {path}")
@@ -87,8 +88,12 @@ def clearance(gates, p):
             ((0, 0, -(W / 2 + t / 2)), (d / 2, (W + 2 * t) / 2, t / 2)),   # bottom
             ((0, W / 2 + t / 2, 0), (d / 2, t / 2, W / 2)),                # left
             ((0, -(W / 2 + t / 2), 0), (d / 2, t / 2, W / 2)),             # right
-            ((0, 0, zb / 2 - g["p"][2]), (POLE_HALF, POLE_HALF, max(zb, 0.0) / 2)),  # pole
         ]
+        if g["pole"] == "sides":
+            off, z = W / 2 + t + 2 * POLE_HALF, g["p"][2]
+            solids += [((0, s * off, -z / 2), (POLE_HALF, POLE_HALF, z / 2)) for s in (1, -1)]
+        else:
+            solids.append(((0, 0, zb / 2 - g["p"][2]), (POLE_HALF, POLE_HALF, max(zb, 0.0) / 2)))   # pole
         pl = gate_local(g, p)
         for c, h in solids:
             dist = box_dist(pl, c, h)
@@ -97,8 +102,9 @@ def clearance(gates, p):
     return best, who
 
 
-def gate_crossings(gates, p, radius, window=4.0):
-    """Crossings of a gate plane near the gate: gate index, forward?, lateral, vertical, inside the opening?"""
+def gate_crossings(gates, p, radius):
+    """Crossings of a gate plane within the outer frame (+ radius): gate index, forward?, lateral, vertical, inside
+    the opening? Passing beside a gate is not listed: a missed gate shows in the count, a hit frame in clearance()."""
     out = []
     for gi, g in enumerate(gates):
         pl = gate_local(g, p)
@@ -108,11 +114,12 @@ def gate_crossings(gates, p, radius, window=4.0):
             half = g["W"] / 2 - radius
             out.append(dict(gate=gi, forward=bool(x[1] > x[0]), lat=float(pl[0, 1]), vert=float(pl[0, 2]),
                             ok=bool(abs(pl[0, 1]) <= half and abs(pl[0, 2]) <= half)))
+        outer = g["W"] / 2 + g["t"] + radius
         for i in idx:
             w = x[i] / (x[i] - x[i + 1])
             y = pl[i, 1] + w * (pl[i + 1, 1] - pl[i, 1])
             z = pl[i, 2] + w * (pl[i + 1, 2] - pl[i, 2])
-            if abs(y) > window or abs(z) > window:
+            if abs(y) > outer or abs(z) > outer:
                 continue
             half = g["W"] / 2 - radius
             out.append(dict(gate=gi, forward=bool(x[i + 1] > x[i]), lat=float(y), vert=float(z),
