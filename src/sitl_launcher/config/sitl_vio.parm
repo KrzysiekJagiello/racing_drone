@@ -1,6 +1,7 @@
 # SITL parameters needed for VIO (loaded as defaults by silt.launch.py)
 VISO_TYPE 1
-VISO_DELAY_MS 80
+# the OpenVINS stamp forwarded by vio_to_mavros already holds the delay
+VISO_DELAY_MS 0
 EK3_SRC2_POSXY 6
 EK3_SRC2_YAW 6
 ARMING_CHECK 0
