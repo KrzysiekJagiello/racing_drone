@@ -1,8 +1,8 @@
 import os
 from launch import LaunchDescription
-from launch.actions import ExecuteProcess, IncludeLaunchDescription, AppendEnvironmentVariable
+from launch.actions import ExecuteProcess, IncludeLaunchDescription, AppendEnvironmentVariable, DeclareLaunchArgument
 from launch.launch_description_sources import AnyLaunchDescriptionSource
-from launch.substitutions import Command
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.actions import Node, SetParameter
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -14,7 +14,9 @@ def generate_launch_description():
 
     # Set GZ_SIM_RESOURCE_PATH to include the models directory of sitl_launcher package and the ArduPilot Gazebo models
     pkg_share = get_package_share_directory('sitl_launcher')
-    world_path = os.path.join(pkg_share, 'worlds', 'iris_runway_rgb.sdf')
+    world_arg = DeclareLaunchArgument('world', default_value='iris_runway_rgb.sdf',
+                                      description='world file in sitl_launcher/worlds, e.g. iris_a2rl_rgb.sdf')
+    world_path = PathJoinSubstitution([pkg_share, 'worlds', LaunchConfiguration('world')])
     models_path = os.path.join(pkg_share, 'models')
     vio_parm_path = os.path.join(pkg_share, 'config', 'sitl_vio.parm')
 
@@ -28,7 +30,7 @@ def generate_launch_description():
 
     # Start Gazebo
     gazebo = ExecuteProcess(
-        cmd=[f'gz sim -v4 -r {world_path}'],
+        cmd=['gz sim -v4 -r ', world_path],
         shell=True,
         output='screen',
     )
@@ -68,6 +70,7 @@ def generate_launch_description():
         )
 
     return LaunchDescription([
+        world_arg,
         set_sim_time,
         set_model_path,
         gazebo,
