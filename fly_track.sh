@@ -53,7 +53,7 @@ set_retry i LOG_BITMASK 176127 || exit 1      # +1 = Fast Attitude: PSCx/ATT at 
 say "limits: WPNAV_SPEED=$WSP ACCEL=$WAC UP=$WUP DN=$WDN ACCEL_Z=$WAZ ANGLE_MAX=$AMX JERK_XY=$JXY JERK_Z=$JZ"
 
 say "tuning parameters (defaults = ArduPilot values)"
-ITC=${ATC_INPUT_TC:-0.15}
+ITC=${ATC_INPUT_TC:-0.05}     # tuned on A2RL; paths at the lean limit (traj_prof_7) need 0.15
 ANG=${ATC_ANG_P:-4.5}
 PXY=${PSC_POSXY_P:-2.5}
 VXI=${PSC_VELXY_I:-1.0}
