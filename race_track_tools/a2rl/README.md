@@ -29,6 +29,15 @@ of the paper, accuracy about 0.5 m and 15 deg. Not in the paper, chosen here:
 - `--start 0 0 2`: hover at the height of gate 0, which is only 3 m ahead. From the default 3 m the run starts
   with a descent while accelerating, and OpenVINS diverged there in 2 of 11 test flights (0 of 10 from 2 m).
 
+Faster (47.4 s instead of 56.7 s), each segment fitted to its own limits:
+
+    python3 trajectory.py a2rl/waypoints_start_frame.csv --method min_snap --gate-vel normal --laps 2 --start 0 0 2 \
+        --max-tilt 35 --max-thrust 1.6 --max-acc 99 --max-jerk 80 --max-speed 20 --max-speed-z 5 --max-acc-z 7 \
+        --peak-opt --out traj_a2rl_minsnap_2_laps_peak_t35
+
+- `--max-tilt 35` leaves 10 deg to ANGLE_MAX (45) for the controller. With 42.8 (41.7 s) the lean saturated
+  and the drone missed the gates by up to 2 m.
+
 ## Fly
 
     WORLD=iris_a2rl_rgb.sdf TAGS=a2rl_tags_start_frame.csv ./tmux_vio.sh correct

@@ -3,7 +3,7 @@
 One polynomial of degree 7 (or 9) per segment, C^3 (C^4) continuous. Positions are fixed at the gate centres,
 everything else is chosen to minimise the integral of |snap|^2 (Mellinger & Kumar 2011; closed form as in
 Richter, Bry & Roy 2013). Segment times are split for minimal snap, then scaled uniformly to the fastest path
-within the limits.
+within the limits; --peak-opt then shortens each segment down to its own limits (de Vries et al. 2024).
 With ArduPilot the lean angle binds, e.g. for the fly_track.sh sim:
     --max-tilt 42.8 --max-thrust 1.6 --max-acc 99 --max-jerk 80 --max-speed 9 --max-speed-z 5 --max-acc-z 7
 """
@@ -40,6 +40,12 @@ def add_args(ap):
                    help="keep the times from --speed (and the time optimisation), do not rescale to the limits")
     g.add_argument("--no-time-opt", action="store_true", help="keep the initial split of time between segments")
     g.add_argument("--time-opt-iters", type=int, default=60)
+    g.add_argument("--peak-opt", action="store_true",
+                   help="after the uniform fit, set each segment's time from its own peaks (de Vries et al. 2024): "
+                        "segments with slack get shorter, ones over a limit longer")
+    g.add_argument("--peak-opt-iters", type=int, default=300)
+    g.add_argument("--peak-opt-rate", type=float, nargs=2, default=(0.3, 0.1), metavar=("D1", "D2"),
+                   help="step on a segment's own time and on its neighbours' (delta_1, delta_2 in the paper)")
 
 
 def check_args(a):
@@ -332,6 +338,45 @@ def fit_limits(prob, T, lim):
     return T * feas, feas
 
 
+def segment_kappa(prob, T, lim):
+    """Per segment: the largest peak / limit ratio over the active limits."""
+    D, _ = prob.solve(T)
+    kap = np.zeros(len(T))
+    for i, (C, Ti) in enumerate(prob.segments(D, T)):
+        _, v, a, j = eval_segment(C, Ti, np.linspace(0.0, Ti, max(10, int(Ti / 0.01))))
+        pk = limit_values(v, a, j)
+        kap[i] = max(pk[k] / x for k, x in lim.items() if x is not None)
+    return kap
+
+
+def peak_opt(prob, T, lim, iters, d1, d2):
+    """Alternating peak optimisation (de Vries, Li, Song, Sun, ECC 2024, Alg. 1): min-snap at fixed times, then
+    t_k *= 1 - d1 (1 - kappa_k) and its neighbours by d2, until every kappa is in [0.95, 1.05].
+    Once a segment is over a limit by more than 5 %, all times are refitted uniformly (Remark 3); the fits
+    are the candidates. Stops after 20 steps without a shorter fit."""
+    best, since = T, 0
+    for _ in range(iters):
+        kap = segment_kappa(prob, T, lim)
+        converged = kap.min() >= 0.95 and kap.max() <= 1.05
+        if converged or kap.max() > 1.05:
+            T = fit_limits(prob, T, lim)[0]
+            if T.sum() < best.sum() * 0.999:
+                since = 0
+            best = min(best, T, key=np.sum)
+            if converged:
+                break
+            kap = segment_kappa(prob, T, lim)
+        since += 1
+        if since > 20:
+            break
+        step = np.clip(1.0 - kap, -1.0, 1.0)
+        f = 1.0 - d1 * step
+        f[1:] *= 1.0 - d2 * step[:-1]
+        f[:-1] *= 1.0 - d2 * step[1:]
+        T = T * np.clip(f, 0.5, 1.5)
+    return best
+
+
 def generate(pts, a):
     basis = Basis(a.degree)
     prob = Problem(pts, basis, a.gate_vel, a.speed)
@@ -345,6 +390,9 @@ def generate(pts, a):
         lim = dict(v=a.max_speed, a=a.max_acc, j=a.max_jerk, vz=a.max_speed_z, az=a.max_acc_z, tilt=a.max_tilt,
                    thrust=a.max_thrust)
         T, alpha = fit_limits(prob, T, lim)
+        if a.peak_opt:
+            t_fit = T.sum()
+            T = peak_opt(prob, T, lim, a.peak_opt_iters, *a.peak_opt_rate)
     T = T * a.time_scale
 
     D, cost = prob.solve(T)
@@ -391,6 +439,8 @@ def generate(pts, a):
         info.append(f"limits                  : speed <= {a.max_speed:.1f}, accel <= {a.max_acc:.1f}, "
                     f"jerk <= {a.max_jerk:.0f}{extra} (time x{alpha:.2f}"
                     + (f", then x{a.time_scale:.2f}" if a.time_scale != 1.0 else "") + ")")
+    if a.peak_opt and not a.no_limits:
+        info.append(f"peak optimisation       : {t_fit:.2f} s -> {T.sum() / a.time_scale:.2f} s")
     info.append("speed at gates [m/s]    : " + " ".join(f"{pts[i]['label']}={np.linalg.norm(D[i, 1]):.1f}"
                                                       for i in gate_pts))
     stats = [f"vertical speed / accel  : {vz:.2f} m/s / {az:.2f} m/s^2",
