@@ -42,3 +42,21 @@ Faster (47.4 s instead of 56.7 s), each segment fitted to its own limits:
 
     WORLD=iris_a2rl_rgb.sdf TAGS=a2rl_tags_start_frame.csv ./tmux_vio.sh correct
     ./fly_track.sh race_track_tools/traj_a2rl_minsnap_2_laps.csv --vio
+
+## Half scale
+
+`../a2rl_half/gates.csv`: the same gates with x * 0.5 and y * 0.5 + 1.5, so gate 0 stays 3 m ahead of the
+spawn. Heights, headings and the 1.5 m opening are unchanged.
+
+    python3 make_track.py --gates-csv a2rl_half/gates.csv --opening 1.5 --name a2rl_half_track --model-dir --out track_out/a2rl_half
+    cp track_out/a2rl_half/waypoints_*.csv a2rl_half/
+    cp track_out/a2rl_half/tags_start_frame.csv ../src/vio_launcher/config/track/a2rl_half_tags_start_frame.csv
+    python3 trajectory.py a2rl_half/waypoints_start_frame.csv --method min_snap --gate-vel normal --laps 2 --start 0 0 2 \
+        --max-tilt 38 --max-thrust 1.6 --max-acc 99 --max-jerk 80 --max-speed 30 --max-speed-z 5 --max-acc-z 7 \
+        --peak-opt --out traj_a2rl_half_2_laps_peak_t38
+
+    WORLD=iris_a2rl_half_rgb.sdf TAGS=a2rl_half_tags_start_frame.csv ./tmux_vio.sh correct
+    ./fly_track.sh race_track_tools/traj_a2rl_half_2_laps_peak_t38.csv --vio
+
+32.9 s for 2 laps. The limits that work on the full track work here too: up to 38 deg with ANGLE_MAX 45 the gates
+are passed 0.17 m from the centre on average, 0.39 m at worst.
