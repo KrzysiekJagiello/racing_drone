@@ -7,7 +7,8 @@ at the image time and low-pass the difference into an offset map = Rz(psi) * vio
 
 Observe only (default): reads /mavros/vision_pose/pose, logs the fixes and the offset, changes nothing.
 Correcting (tmux_vio.sh correct): the relay publishes to /vio/pose_raw and this node publishes the corrected pose
-to /mavros/vision_pose/pose. The offset is applied at slew_pos m/s and slew_yaw deg/s so the EKF never sees a step.
+to /mavros/vision_pose/pose. The offset is applied at slew_pos m/s (at the drone) and slew_yaw deg/s so the EKF
+never sees a step.
 """
 import csv
 import math
@@ -161,11 +162,18 @@ class Fixer:
                     side=min(s for _, _, s in use), reproj=reproj, dist=dist), "ok"
 
 
-class OffsetFilter:
-    """map = Rz(psi) * vio + t, low-passed from the fixes."""
+def rotate_about(psi_old, psi_new, t, p):
+    """t for the yaw psi_new that keeps the map of the point p where psi_old put it."""
+    return t + (Rz(psi_old) - Rz(psi_new)) @ p
 
-    def __init__(self, tau=5.0, gate_t=0.5, gate_psi=math.radians(5.0), full_px=60.0):
-        self.tau, self.gate_t, self.gate_psi, self.full_px = tau, gate_t, gate_psi, full_px
+
+class OffsetFilter:
+    """map = Rz(psi) * vio + t, low-passed from the fixes. Yaw is turned about the drone, not the origin: on a
+    big track a small yaw step about the origin moves the drone by metres and the next fixes fail the gate.
+    The gate opens by gate_grow per second without an accepted fix, so the filter catches up after a gap."""
+
+    def __init__(self, tau=2.0, gate_t=0.5, gate_psi=math.radians(5.0), full_px=60.0, gate_grow=0.05):
+        self.tau, self.gate_t, self.gate_psi, self.full_px, self.gate_grow = tau, gate_t, gate_psi, full_px, gate_grow
         self.psi, self.t = 0.0, np.zeros(3)
         self.last = None
         self.n_acc = self.n_rej = 0
@@ -174,7 +182,9 @@ class OffsetFilter:
         """Returns (accepted, psi_meas, t_meas)."""
         psi_m = wrap(fix["yaw"] - vio_yaw)
         t_m = fix["p"] - Rz(self.psi) @ vio_p
-        if abs(wrap(psi_m - self.psi)) > self.gate_psi or np.linalg.norm(t_m - self.t) > self.gate_t:
+        grow = 0.0 if self.last is None else self.gate_grow * max(stamp - self.last, 0.0)
+        if (abs(wrap(psi_m - self.psi)) > self.gate_psi + math.radians(10.0 * grow)
+                or np.linalg.norm(t_m - self.t) > self.gate_t + grow):
             self.n_rej += 1
             return False, psi_m, t_m
         q = min(1.0, fix["side"] / self.full_px) * (1.0 if fix["n"] >= 2 else 0.5)
@@ -182,8 +192,10 @@ class OffsetFilter:
         a = min(1.0, dt / self.tau) * q
         if self.last is None:
             a = 1.0 * q
-        self.psi += a * wrap(psi_m - self.psi)
-        self.t = self.t + a * (t_m - self.t)
+        psi = self.psi + a * wrap(psi_m - self.psi)
+        self.t = rotate_about(self.psi, psi, self.t, vio_p)
+        self.psi = psi
+        self.t = self.t + a * (fix["p"] - Rz(self.psi) @ vio_p - self.t)
         self.last = stamp
         self.n_acc += 1
         return True, psi_m, t_m
@@ -227,17 +239,18 @@ if rclpy is not None:
             P("min_px", 25.0)
             P("max_reproj", 3.0)
             P("min_tags", 1)
-            P("tau", 5.0)
+            P("tau", 2.0)
             P("filter_min_px", 45.0)       # smaller markers are logged but not used
             P("gate_t", 0.5)
             P("gate_yaw_deg", 5.0)
+            P("gate_grow", 0.05)           # m/s the gate opens without an accepted fix (x10 in deg/s for yaw)
             P("slew_pos", 0.2)
             P("slew_yaw", 2.0)
             P("log", "")
             g = lambda k: self.get_parameter(k).value
             self.fixer = Fixer(load_tags(find_tags(g("tags_csv"))), g("cam_pitch"), g("cam_ahead"),
                                min_px=g("min_px"), max_reproj=g("max_reproj"), min_tags=g("min_tags"))
-            self.filt = OffsetFilter(g("tau"), g("gate_t"), math.radians(g("gate_yaw_deg")))
+            self.filt = OffsetFilter(g("tau"), g("gate_t"), math.radians(g("gate_yaw_deg")), gate_grow=g("gate_grow"))
             self.filter_min_px = g("filter_min_px")
             self.slew_pos, self.slew_yaw = g("slew_pos"), math.radians(g("slew_yaw"))
             self.buf = deque(maxlen=400)
@@ -273,12 +286,15 @@ if rclpy is not None:
                 return
             dt = 0.0 if self.last_pub is None else min(max(t - self.last_pub, 0.0), 0.2)
             self.last_pub = t
+            # move the applied map toward the filter's, limited to slew_pos at the drone's position
+            pa = Rz(self.applied_psi) @ pv + self.applied_t
             dpsi = wrap(self.filt.psi - self.applied_psi)
             self.applied_psi += max(-self.slew_yaw * dt, min(self.slew_yaw * dt, dpsi))
-            dt3 = self.filt.t - self.applied_t
-            n = np.linalg.norm(dt3)
+            d = Rz(self.filt.psi) @ pv + self.filt.t - pa
+            n = np.linalg.norm(d)
             if n > 1e-9:
-                self.applied_t = self.applied_t + dt3 * min(1.0, self.slew_pos * dt / n)
+                pa = pa + d * min(1.0, self.slew_pos * dt / n)
+            self.applied_t = pa - Rz(self.applied_psi) @ pv
             Rc = Rz(self.applied_psi)
             o = PoseStamped()
             o.header = m.header
