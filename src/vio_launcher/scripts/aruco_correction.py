@@ -107,7 +107,7 @@ def load_tags(path):
 class Fixer:
     """Image -> body pose in the tag frame."""
 
-    def __init__(self, tags, cam_pitch=-0.349, cam_ahead=0.135, f=554.383, cx=320.0, cy=240.0,
+    def __init__(self, tags, cam_pitch=0.0, cam_ahead=0.135, f=554.383, cx=320.0, cy=240.0,
                  min_px=25.0, max_reproj=3.0, ambig=2.0, min_tags=1):
         self.tags = tags
         self.K = np.array([[f, 0, cx], [0, f, cy], [0, 0, 1.0]])
@@ -234,7 +234,7 @@ if rclpy is not None:
             P("vio_topic", "/mavros/vision_pose/pose")
             P("out_topic", "")
             P("tags_csv", "tags_start_frame.csv")
-            P("cam_pitch", -0.349)
+            P("cam_pitch", 0.0)
             P("cam_ahead", 0.135)
             P("min_px", 25.0)
             P("max_reproj", 3.0)
