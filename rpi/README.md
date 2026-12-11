@@ -1,11 +1,12 @@
 # RPi 5
 
-OpenVINS on the drone with a USB camera and the FC IMU through MAVROS, no flight.
+OpenVINS on the drone with the CSI camera (camera_ros) and the FC IMU through MAVROS, no flight.
 
 ## Build
 
     docker build -t racing_drone_rpi -f rpi/Dockerfile rpi
-    docker run -it --rm --privileged --net=host --ipc=host -v /dev:/dev -v "$PWD":/home/ros/ros2_ws racing_drone_rpi
+    docker run -d --name vio --privileged --net=host --ipc=host -v /dev:/dev -v ~/racing_drone:/home/ros/ros2_ws racing_drone_rpi sleep infinity
+    docker exec -it vio bash
 
 In the container, the first time:
 

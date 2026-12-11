@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start OpenVINS on the RPi 5 in one tmux session: USB camera + FC IMU through MAVROS, no flight.
+# Start OpenVINS on the RPi 5 in one tmux session: CSI camera (camera_ros) + FC IMU through MAVROS, no flight.
 #   ./tmux_vio_hw.sh          start, or re-attach if it is running
 #   ./tmux_vio_hw.sh stop     Ctrl-C every pane, then kill the session
 # Windows: fcu (MAVROS | IMU rate) | cam (camera | frame rate) | vio (OpenVINS) | rec (free shell)
@@ -10,14 +10,15 @@ WS="${WS:-$HOME/ros2_ws}"
 S=viohw
 FCU_URL="${FCU_URL:-serial:///dev/ttyACM0:115200}"
 IMU_HZ="${IMU_HZ:-200}"                  # update_rate in kalibr_imu_chain.yaml
-CAM_DEV="${CAM_DEV:-/dev/video0}"
 CAM_W="${CAM_W:-640}"; CAM_H="${CAM_H:-480}"; CAM_FPS="${CAM_FPS:-30}"
-CAM_CMD="${CAM_CMD:-ros2 run v4l2_camera v4l2_camera_node --ros-args -p video_device:=$CAM_DEV \
--p 'image_size:=[$CAM_W,$CAM_H]' -p 'time_per_frame:=[1,$CAM_FPS]' \
--r image_raw:=/cam0/image_raw -r camera_info:=/cam0/camera_info}"
+CAM_MODE="${CAM_MODE:-1640:1232}"         # IMX219 full field of view, binned 2x2 (640:480 is a 2.5x crop)
+CAM_ROT="${CAM_ROT:-180}"                 # camera mounted upside down
+CAM_CMD="${CAM_CMD:-ros2 run camera_ros camera_node --ros-args -r __node:=cam0 -p camera:=0 \
+-p 'sensor_mode:="$CAM_MODE"' -p width:=$CAM_W -p height:=$CAM_H -p format:=RGB888 -p orientation:=$CAM_ROT \
+-p 'FrameDurationLimits:=[$((1000000 / CAM_FPS)),$((1000000 / CAM_FPS))]' -p frame_id:=cam0}"
 OV_CFG="${OV_CFG:-rpi_real}"
 OV_ARGS="${OV_ARGS:-}"                   # extra OpenVINS launch arguments, e.g. "verbosity:=DEBUG"
-SRC="source /opt/ros/humble/setup.bash; source $WS/install/setup.bash"
+SRC="source /opt/ros/humble/setup.bash; source $HOME/camera_ws/install/setup.bash; source $WS/install/setup.bash"
 
 if [ "${1:-}" = "stop" ]; then
   tmux has-session -t "$S" 2>/dev/null || { echo "no '$S' session"; exit 0; }

@@ -2,6 +2,7 @@
 
 # PLACEHOLDERS: replace with the Kalibr calibration of the real camera.
 # IMU frame = MAVROS base_link (FLU); camera looking straight forward, at the IMU.
+# IMX219 in mode 1640:1232 scaled to 640x480, image turned 180 deg in camera_ros: calibrate on that image.
 
 cam0:
   T_imu_cam: #rotation from camera to IMU R_CtoI, position of camera in IMU p_CinI
@@ -13,6 +14,6 @@ cam0:
   camera_model: pinhole
   distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
   distortion_model: radtan
-  intrinsics: [460.0, 460.0, 320.0, 240.0]   # fu, fv, cu, cv
+  intrinsics: [530.0, 530.0, 320.0, 240.0]   # fu, fv, cu, cv  (stock 3.04 mm lens, hfov 62 deg)
   resolution: [640, 480]
   rostopic: /cam0/image_raw
