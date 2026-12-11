@@ -1,0 +1,39 @@
+%YAML:1.0
+
+# IMU from the FC: MAVLink RAW_IMU through MAVROS.
+# PLACEHOLDER noise: MEMS datasheet values x5, replace with an Allan variance run.
+
+imu0:
+  T_i_b:
+    - [1.0, 0.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0, 0.0]
+    - [0.0, 0.0, 1.0, 0.0]
+    - [0.0, 0.0, 0.0, 1.0]
+  accelerometer_noise_density: 1.0000e-2  # [ m / s^2 / sqrt(Hz) ]
+  accelerometer_random_walk: 1.0000e-3    # [ m / s^3 / sqrt(Hz) ]
+  gyroscope_noise_density: 1.0000e-3      # [ rad / s / sqrt(Hz) ]
+  gyroscope_random_walk: 1.0000e-4        # [ rad / s^2 / sqrt(Hz) ]
+  rostopic: /mavros/imu/data_raw
+  time_offset: 0.0
+  update_rate: 200.0                      # IMU_HZ in tmux_vio_hw.sh
+  model: "kalibr"
+  Tw:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  R_IMUtoGYRO:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  Ta:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  R_IMUtoACC:
+    - [ 1.0, 0.0, 0.0 ]
+    - [ 0.0, 1.0, 0.0 ]
+    - [ 0.0, 0.0, 1.0 ]
+  Tg:
+    - [ 0.0, 0.0, 0.0 ]
+    - [ 0.0, 0.0, 0.0 ]
+    - [ 0.0, 0.0, 0.0 ]

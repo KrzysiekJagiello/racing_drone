@@ -1,0 +1,18 @@
+%YAML:1.0
+
+# PLACEHOLDERS: replace with the Kalibr calibration of the real camera.
+# IMU frame = MAVROS base_link (FLU); camera looking straight forward, at the IMU.
+
+cam0:
+  T_imu_cam: #rotation from camera to IMU R_CtoI, position of camera in IMU p_CinI
+    - [ 0.0,  0.0, 1.0, 0.0]
+    - [-1.0,  0.0, 0.0, 0.0]
+    - [ 0.0, -1.0, 0.0, 0.0]
+    - [ 0.0,  0.0, 0.0, 1.0]
+  cam_overlaps: []
+  camera_model: pinhole
+  distortion_coeffs: [0.0, 0.0, 0.0, 0.0]
+  distortion_model: radtan
+  intrinsics: [460.0, 460.0, 320.0, 240.0]   # fu, fv, cu, cv
+  resolution: [640, 480]
+  rostopic: /cam0/image_raw
